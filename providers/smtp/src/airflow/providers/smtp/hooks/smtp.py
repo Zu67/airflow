@@ -30,6 +30,7 @@ import re
 import smtplib
 import ssl
 from collections.abc import Iterable
+from contextlib import nullcontext
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -301,8 +302,9 @@ class SmtpHook(BaseHook):
 
     def test_connection(self) -> tuple[bool, str]:
         """Test SMTP connectivity from UI."""
+        already_open = self._smtp_client is not None
         try:
-            with self as smtp_hook:
+            with nullcontext(self) if already_open else self as smtp_hook:
                 smtp_client = smtp_hook._smtp_client
                 if smtp_client is not None:
                     smtp_client = cast("smtplib.SMTP_SSL | smtplib.SMTP", smtp_client)
@@ -315,8 +317,9 @@ class SmtpHook(BaseHook):
 
     async def atest_connection(self) -> tuple[bool, str]:
         """Test SMTP connectivity (async)."""
+        already_open = self._smtp_client is not None
         try:
-            async with self as smtp_hook:
+            async with nullcontext(self) if already_open else self as smtp_hook:
                 smtp_client = smtp_hook._smtp_client
                 if smtp_client is None:
                     return False, "SMTP client not initialized"

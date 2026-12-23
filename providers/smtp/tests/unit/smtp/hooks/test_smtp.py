@@ -639,6 +639,46 @@ class TestSmtpHook:
         mock_conn.close.assert_called_once_with()
         assert hook._smtp_client is None
 
+    @pytest.mark.parametrize(
+        ("noop_response", "noop_error", "expected_result"),
+        [
+            pytest.param(
+                (250, b"2.0.0 Ok"),
+                None,
+                (True, "Connection successfully tested"),
+                id="success",
+            ),
+            pytest.param(
+                (421, b"4.3.0 Service not available"),
+                None,
+                (False, "Failed to establish connection"),
+                id="failure",
+            ),
+            pytest.param(
+                (250, b"2.0.0 Ok"),
+                OSError("NOOP failed"),
+                (False, "NOOP failed"),
+                id="noop-error",
+            ),
+        ],
+    )
+    @patch(smtplib_string, autospec=True)
+    def test_test_connection_keeps_already_open_client_usable(
+        self, mock_smtplib, noop_response, noop_error, expected_result
+    ):
+        mock_conn = _create_fake_smtp(mock_smtplib)
+        mock_conn.noop.return_value = noop_response
+        mock_conn.noop.side_effect = noop_error
+
+        with SmtpHook() as hook:
+            assert hook.test_connection() == expected_result
+            mock_conn.close.assert_not_called()
+            hook.send_email_smtp(to=TO_EMAIL, subject=TEST_SUBJECT, html_content=TEST_BODY)
+            mock_conn.sendmail.assert_called_once()
+
+        mock_conn.close.assert_called_once_with()
+        assert hook._smtp_client is None
+
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(not AIRFLOW_V_3_1_PLUS, reason="Async support was added to BaseNotifier in 3.1.0")
@@ -665,6 +705,33 @@ class TestSmtpHookAsync:
 
         assert await hook.atest_connection() == expected_result
         client.noop.assert_awaited_once_with()
+        client.quit.assert_awaited_once_with()
+        assert hook._smtp_client is None
+
+    @pytest.mark.parametrize(
+        ("response_code", "noop_error", "expected_result"),
+        [
+            pytest.param(250, None, (True, "Async connection successfully tested"), id="success"),
+            pytest.param(421, None, (False, "Connection test failed with code: 421"), id="failure"),
+            pytest.param(250, OSError("NOOP failed"), (False, "NOOP failed"), id="noop-error"),
+        ],
+    )
+    @patch.object(SmtpHook, "_abuild_client", autospec=True)
+    async def test_atest_connection_keeps_already_open_client_usable(
+        self, build_client, mock_get_connection, response_code, noop_error, expected_result
+    ):
+        client = mock.create_autospec(aiosmtplib.SMTP, instance=True)
+        client.noop.return_value = aiosmtplib.response.SMTPResponse(response_code, "response")
+        client.noop.side_effect = noop_error
+        build_client.return_value = client
+        hook = SmtpHook()
+
+        async with hook:
+            assert await hook.atest_connection() == expected_result
+            client.quit.assert_not_awaited()
+            await hook.asend_email_smtp(to=TO_EMAIL, subject=TEST_SUBJECT, html_content=TEST_BODY)
+            client.sendmail.assert_awaited_once()
+
         client.quit.assert_awaited_once_with()
         assert hook._smtp_client is None
 
